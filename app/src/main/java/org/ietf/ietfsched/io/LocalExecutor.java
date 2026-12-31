@@ -127,13 +127,8 @@ public class LocalExecutor {
 		for (int i = 0; i < meetings.size(); i++) {
 			Meeting m = meetings.get(i);
 			// Registration is low-value clutter; omit entirely.
-			// agenda-data "reg"/"lead" and all-day coffee carts (type other) are the same kind of clutter.
+			// agenda-data "reg"/"lead" are the same kind of clutter.
 			if (isRegistration(m) || isOmittedFromSchedule(m)) {
-				continue;
-			}
-			// Legacy agenda.json has no session type/purpose, so coffee carts look
-			// like regular sessions. agenda-data items are already filtered above.
-			if (isCoffeeCart(m)) {
 				continue;
 			}
 			ContentProviderOperation cp = createBlock(m, versionBuild); 
@@ -175,16 +170,7 @@ public class LocalExecutor {
 		if (m.slotType == null || m.slotType.isEmpty()) {
 			return false;
 		}
-		if ("reg".equals(m.slotType) || "lead".equals(m.slotType)) {
-			return true;
-		}
-		return "other".equals(m.slotType)
-				&& m.title.toLowerCase(Locale.ROOT).contains("coffee cart");
-	}
-
-	/** Legacy agenda.json has no type/purpose, so coffee carts are dropped by title. */
-	private static boolean isCoffeeCart(Meeting m) {
-		return m.title.toLowerCase(Locale.ROOT).contains("coffee cart");
+		return "reg".equals(m.slotType) || "lead".equals(m.slotType);
 	}
 
 	/**
@@ -377,7 +363,7 @@ public class LocalExecutor {
 			
 			String titleLower = m.title.toLowerCase(Locale.ROOT);
 			// Skip special events - they shouldn't be numbered as sessions
-			if (containsAny(titleLower, "break", "breakfast", "registration", "coffee cart",
+			if (containsAny(titleLower, "break", "breakfast", "registration",
 					"office hours", "plenary", "hackathon", "reception", "social", "education",
 					"outreach", "tutorial", "newcomer", "noc", "helpdesk", "help desk",
 					"host speaker", "systers")) {
