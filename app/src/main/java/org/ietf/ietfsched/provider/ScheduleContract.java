@@ -106,9 +106,15 @@ public class ScheduleContract {
         String SESSION_SLUG = "session_slug";
         /** Full URL to session online. */
         String SESSION_URL = "session_url";
-        /** Link to Moderator for this session. */
+        /**
+         * Unused moderator link in the original schema. Agenda-data stores the
+         * official onsite Join URL here so Join can open {@code ?session=}
+         * without a schema change.
+         */
         String SESSION_MODERATOR_URL = "session_moderator_url";
-        /** Full URL to YouTube. */
+        /**
+         * Session recordings. A single URL, or {@code title|||url} entries joined by {@code ::}.
+         */
         String SESSION_YOUTUBE_URL = "session_youtube_url";
         /** Full URL to PDF. */
         String SESSION_PDF_URL = "session_pdf_url";

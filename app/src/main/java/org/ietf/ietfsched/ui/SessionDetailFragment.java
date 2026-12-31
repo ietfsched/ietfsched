@@ -91,6 +91,8 @@ public class SessionDetailFragment extends Fragment implements
     private String mTitleString;
     private String mHashtag;
     private String mUrl;
+    /** Official onsite Join URL from agenda-data, stored in SESSION_MODERATOR_URL. */
+    private String mOnsiteUrl;
     private String mRoomId;
 
     private ViewGroup mRootView;
@@ -170,7 +172,7 @@ public class SessionDetailFragment extends Fragment implements
             switchGeckoViewTab(TAG_JOIN);
             mJoinTabManager.initializeDedicatedJoinGeckoViews();
             if (mTitleString != null) {
-                mJoinTabManager.updateJoinTab(mTitleString, null);
+                mJoinTabManager.updateJoinTab(mTitleString, null, mOnsiteUrl);
             }
         }
 
@@ -308,7 +310,7 @@ public class SessionDetailFragment extends Fragment implements
                             if (TAG_NOTES.equals(tabId) && mNotesTabManager != null && mTitleString != null) {
                                 mNotesTabManager.updateNotesTab(mTitleString, mSharedGeckoView);
                             } else if (TAG_JOIN.equals(tabId) && mJoinTabManager != null && mTitleString != null) {
-                                mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView);
+                                mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView, mOnsiteUrl);
                             }
                         }
                     });
@@ -455,7 +457,7 @@ public class SessionDetailFragment extends Fragment implements
         // Side-meeting description lives under Agenda, not Content.
         int abstractIndex = ParserUtils.isSideMeetingSessionId(mSessionId) ? -1 : SessionsQuery.ABSTRACT;
         mContentTabBuilder.updateContentTab(cursor, SessionsQuery.PDF_URL, SessionsQuery.DRAFTS_URL,
-                abstractIndex);
+                abstractIndex, SessionsQuery.YOUTUBE_URL);
     }
 
 
@@ -557,6 +559,10 @@ public class SessionDetailFragment extends Fragment implements
             if (TextUtils.isEmpty(mUrl)) {
                 mUrl = "";
             }
+            mOnsiteUrl = cursor.getString(SessionsQuery.MODERATOR_URL);
+            if (TextUtils.isEmpty(mOnsiteUrl)) {
+                mOnsiteUrl = "";
+            }
 
             mHashtag = cursor.getString(SessionsQuery.HASHTAG);
 
@@ -596,7 +602,7 @@ public class SessionDetailFragment extends Fragment implements
                 boolean joinHasContent = joinTabActive && joinHelper != null
                         && joinHelper.hasMainSessionContent();
                 if (mJoinTabManager != null && mTitleString != null && !joinOAuthInProgress && !joinHasContent) {
-                    mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView);
+                    mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView, mOnsiteUrl);
                 }
                 if (isGeckoViewTab(currentTab) && !joinOAuthInProgress) {
                     GeckoViewHelper activeHelper = mGeckoViewHelpers.get(currentTab);
@@ -1119,7 +1125,7 @@ public class SessionDetailFragment extends Fragment implements
         } else if (TAG_AGENDA.equals(tabId) && mAgendaTabManager != null && mUrl != null) {
             mAgendaTabManager.updateAgendaTab(mUrl);
         } else if (TAG_JOIN.equals(tabId) && mJoinTabManager != null && mTitleString != null) {
-            mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView);
+            mJoinTabManager.updateJoinTab(mTitleString, mSharedGeckoView, mOnsiteUrl);
         }
     }
     

@@ -71,8 +71,13 @@ public class SessionJoinTabManager extends BaseGeckoViewTabManager {
     }
 
     public void updateJoinTab(String titleString, GeckoView sharedGeckoView) {
-        Log.d(TAG, "updateJoinTab: titleString=" + titleString + ", mRootView=" + (mRootView != null));
-        if (titleString == null) {
+        updateJoinTab(titleString, sharedGeckoView, null);
+    }
+
+    public void updateJoinTab(String titleString, GeckoView sharedGeckoView, String onsiteUrl) {
+        Log.d(TAG, "updateJoinTab: titleString=" + titleString + ", onsiteUrl=" + onsiteUrl
+                + ", mRootView=" + (mRootView != null));
+        if (titleString == null && (onsiteUrl == null || onsiteUrl.isEmpty())) {
             Log.w(TAG, "updateJoinTab: titleString is null, showing loading message");
             initializeDedicatedJoinGeckoViews();
             loadLoadingMessage(null, R.id.tab_session_join,
@@ -86,12 +91,10 @@ public class SessionJoinTabManager extends BaseGeckoViewTabManager {
         }
 
         boolean joinTabActive = mTabHost != null && TAB_JOIN.equals(mTabHost.getCurrentTabTag());
-        String groupAcronym = extractGroupAcronym(titleString);
-        Log.d(TAG, "updateJoinTab: Extracted groupAcronym='" + groupAcronym + "' from title='" + titleString + "'");
+        final String meetechoUrl = resolveJoinUrl(titleString, onsiteUrl);
+        Log.d(TAG, "updateJoinTab: Join URL='" + meetechoUrl + "' from title='" + titleString + "'");
 
-        if (groupAcronym != null && !groupAcronym.isEmpty()) {
-            int meetingNumber = org.ietf.ietfsched.util.MeetingPreferences.getCurrentMeetingNumber(mFragment.getActivity());
-            final String meetechoUrl = "https://meetings.conf.meetecho.com/onsite" + meetingNumber + "/?group=" + groupAcronym;
+        if (meetechoUrl != null && !meetechoUrl.isEmpty()) {
 
             String lastUrl = mGeckoViewTabUrls.get(TAB_JOIN);
             if (!meetechoUrl.equals(lastUrl)) {
@@ -131,7 +134,7 @@ public class SessionJoinTabManager extends BaseGeckoViewTabManager {
                 Log.d(TAG, "updateJoinTab: Preserving loaded session at " + mGeckoViewHelper.getCurrentUrl());
             }
         } else {
-            Log.w(TAG, "updateJoinTab: groupAcronym is null or empty");
+            Log.w(TAG, "updateJoinTab: no Join URL for this session");
             mGeckoViewTabUrls.remove(TAB_JOIN);
             mGeckoViewInitialUrls.remove(TAB_JOIN);
             if (joinTabActive) {
@@ -143,7 +146,27 @@ public class SessionJoinTabManager extends BaseGeckoViewTabManager {
     }
 
     public void updateJoinTab(String titleString) {
-        updateJoinTab(titleString, null);
+        updateJoinTab(titleString, null, null);
+    }
+
+    /**
+     * Prefer the official onsite URL ({@code ?session=}). Fall back to the
+     * acronym URL when the stored link is missing.
+     */
+    private String resolveJoinUrl(String titleString, String onsiteUrl) {
+        if (onsiteUrl != null) {
+            String trimmed = onsiteUrl.trim();
+            if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                return trimmed;
+            }
+        }
+        String groupAcronym = extractGroupAcronym(titleString);
+        if (groupAcronym == null || groupAcronym.isEmpty()) {
+            return null;
+        }
+        int meetingNumber = org.ietf.ietfsched.util.MeetingPreferences.getCurrentMeetingNumber(
+                mFragment.getActivity());
+        return "https://meetings.conf.meetecho.com/onsite" + meetingNumber + "/?group=" + groupAcronym;
     }
 
     private String extractGroupAcronym(String titleString) {

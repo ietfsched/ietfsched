@@ -18,6 +18,7 @@ package org.ietf.ietfsched.ui;
 
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Log;
@@ -25,6 +26,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import org.ietf.ietfsched.R;
 
@@ -49,14 +51,23 @@ public class SessionContentTabBuilder {
      * Updates the Content tab with Internet drafts and presentation slides.
      */
     public void updateContentTab(Cursor cursor, int pdfUrlIndex, int draftsUrlIndex) {
-        updateContentTab(cursor, pdfUrlIndex, draftsUrlIndex, -1);
+        updateContentTab(cursor, pdfUrlIndex, draftsUrlIndex, -1, -1);
     }
 
     /**
      * Updates the Content tab. When {@code abstractIndex} &gt;= 0 and abstract text is present,
-     * it is shown above slides/drafts (used for side meetings).
+     * it is shown above slides/drafts as a session note.
      */
     public void updateContentTab(Cursor cursor, int pdfUrlIndex, int draftsUrlIndex, int abstractIndex) {
+        updateContentTab(cursor, pdfUrlIndex, draftsUrlIndex, abstractIndex, -1);
+    }
+
+    /**
+     * Updates the Content tab. A session note is shown in italics on a distinct
+     * background. A YouTube recording URL, when present, is listed with the other links.
+     */
+    public void updateContentTab(Cursor cursor, int pdfUrlIndex, int draftsUrlIndex,
+            int abstractIndex, int youtubeUrlIndex) {
         // Find the included view first, then find the container inside it
         View includedView = mRootView.findViewById(R.id.tab_session_summary);
         ViewGroup container = null;
@@ -93,6 +104,9 @@ public class SessionContentTabBuilder {
                 TextView abstractView = new TextView(mFragment.getActivity());
                 abstractView.setText(abstractText);
                 abstractView.setTextAppearance(mFragment.getActivity(), android.R.style.TextAppearance_Medium);
+                abstractView.setTypeface(abstractView.getTypeface(), Typeface.ITALIC);
+                abstractView.setBackgroundColor(
+                        ContextCompat.getColor(mFragment.getActivity(), R.color.session_note_background));
                 abstractView.setPadding(
                         mFragment.getResources().getDimensionPixelSize(R.dimen.body_padding_medium),
                         mFragment.getResources().getDimensionPixelSize(R.dimen.body_padding_medium),
@@ -100,6 +114,70 @@ public class SessionContentTabBuilder {
                         mFragment.getResources().getDimensionPixelSize(R.dimen.body_padding_medium));
                 container.addView(abstractView);
                 hasContent = true;
+            }
+        }
+
+        if (youtubeUrlIndex >= 0) {
+            final String recordingsValue = cursor.getString(youtubeUrlIndex);
+            if (!TextUtils.isEmpty(recordingsValue)) {
+                String[] recordingEntries = recordingsValue.split("::");
+                boolean hasRecordings = false;
+                for (String entry : recordingEntries) {
+                    if (!entry.trim().isEmpty()) {
+                        hasRecordings = true;
+                        break;
+                    }
+                }
+                if (hasRecordings) {
+                    TextView recordingsHeader = SessionDetailUIHelper.createSectionHeader(
+                            mFragment, R.string.session_meeting_recordings);
+                    android.widget.LinearLayout.LayoutParams headerParams =
+                        new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+                    headerParams.topMargin = mFragment.getResources().getDimensionPixelSize(
+                            R.dimen.body_padding_medium);
+                    recordingsHeader.setLayoutParams(headerParams);
+                    container.addView(recordingsHeader);
+                    hasContent = true;
+
+                    for (String rawEntry : recordingEntries) {
+                        final String recordingEntry = rawEntry.trim();
+                        if (recordingEntry.isEmpty()) {
+                            continue;
+                        }
+                        final String recordingUrl;
+                        final String storedTitle;
+                        if (recordingEntry.contains("|||")) {
+                            String[] parts = recordingEntry.split("\\|\\|\\|", 2);
+                            storedTitle = parts[0].trim();
+                            recordingUrl = parts[1].trim();
+                        } else {
+                            storedTitle = "";
+                            recordingUrl = recordingEntry;
+                        }
+                        if (recordingUrl.isEmpty()) {
+                            continue;
+                        }
+                        final String linkLabel = recordingLinkLabel(storedTitle, recordingUrl);
+
+                        ViewGroup linkContainer = (ViewGroup)
+                                inflater.inflate(R.layout.list_item_session_link, container, false);
+                        ((TextView) linkContainer.findViewById(R.id.link_text)).setText(linkLabel);
+                        linkContainer.setOnClickListener(new View.OnClickListener() {
+                            public void onClick(View view) {
+                                if (mLinkEventCallback != null) {
+                                    mLinkEventCallback.run();
+                                }
+                                Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(recordingUrl));
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+                                mFragment.startActivity(intent);
+                            }
+                        });
+                        container.addView(linkContainer);
+                        container.addView(SessionDetailUIHelper.createThinSeparator(mFragment));
+                    }
+                }
             }
         }
 
@@ -250,6 +328,23 @@ public class SessionContentTabBuilder {
             emptyView.setLayoutParams(params);
             container.addView(emptyView);
         }
+    }
+
+    private String recordingLinkLabel(String storedTitle, String recordingUrl) {
+        String urlLower = recordingUrl.toLowerCase(java.util.Locale.ROOT);
+        if (urlLower.contains("youtu.be/") || urlLower.contains("youtube.com/")
+                || urlLower.contains("youtube-nocookie.com/")) {
+            return mFragment.getString(R.string.session_link_youtube);
+        }
+        if (urlLower.contains("meetecho-meetings.ietf.org/recordings/")
+                || urlLower.contains("recordings.conf.meetecho.com")
+                || urlLower.contains("meetecho.com/ietf")) {
+            return mFragment.getString(R.string.session_link_meetecho_recording);
+        }
+        if (!TextUtils.isEmpty(storedTitle) && !storedTitle.equals(recordingUrl)) {
+            return storedTitle;
+        }
+        return mFragment.getString(R.string.session_link_recording);
     }
 }
 

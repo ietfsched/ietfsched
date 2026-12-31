@@ -63,6 +63,21 @@ class Meeting {
 	String slotType;
 	/** Session purpose from agenda-data (regular, social, coding, …). Null for legacy agenda.json. */
 	String purpose;
+	/** Official timeslot label from agenda-data, for example {@code Session IV}. Null for legacy agenda.json. */
+	String slotName;
+	/** Session note from agenda-data. Empty when the feed has none. */
+	String note;
+	/** Venue floor from agenda-data {@code location.name}, for example {@code Ballroom Level}. */
+	String floor;
+	/**
+	 * Recording entries from agenda-data {@code links.recordings}, stored as
+	 * {@code title|||url} joined by {@code ::}.
+	 */
+	String youtubeUrl;
+	/** Stable session slug from agenda-data. */
+	String slug;
+	/** Official onsite Join URL from agenda-data {@code links.onsiteTool}. */
+	String onsiteUrl;
 	String key; // unique identifier
 	String[] slides; // The list of slides urls.
 	String[] drafts; // The list of Internet drafts (stored as "draft-name|||url", where draft-name is the raw identifier like "draft-ietf-6man-enhanced-vpn-vtn-id")
@@ -133,6 +148,9 @@ class Meeting {
 		}
 		m.group = item.optString("groupAcronym", "Unknown");
 		if (m.group.isEmpty()) {
+			m.group = item.optString("acronym", "Unknown");
+		}
+		if (m.group.isEmpty()) {
 			m.group = "Unknown";
 		}
 		JSONObject parent = item.optJSONObject("groupParent");
@@ -143,7 +161,65 @@ class Meeting {
 		if ("Unknown".equals(m.group)) {
 			m.group = m.title;
 		}
+		m.slotName = emptyToNull(item.optString("slotName", ""));
+		m.note = emptyToNull(item.optString("note", ""));
+		m.slug = emptyToNull(item.optString("slug", ""));
+		JSONObject location = item.optJSONObject("location");
+		if (location != null) {
+			m.floor = emptyToNull(location.optString("name", ""));
+		}
+		JSONObject links = item.optJSONObject("links");
+		if (links != null) {
+			m.onsiteUrl = emptyToNull(links.optString("onsiteTool", ""));
+			java.util.ArrayList<String> entries = new java.util.ArrayList<>();
+			JSONArray recordings = links.optJSONArray("recordings");
+			if (recordings != null && recordings.length() > 0) {
+				for (int i = 0; i < recordings.length(); i++) {
+					JSONObject recording = recordings.optJSONObject(i);
+					if (recording == null) {
+						continue;
+					}
+					String url = emptyToNull(recording.optString("url", ""));
+					if (url == null) {
+						continue;
+					}
+					String title = emptyToNull(recording.optString("title", ""));
+					if (title == null) {
+						title = emptyToNull(recording.optString("name", ""));
+					}
+					if (title == null) {
+						title = url;
+					}
+					entries.add(title + "|||" + url);
+				}
+			}
+			String sessionRecording = emptyToNull(links.optString("sessionRecording", ""));
+			if (sessionRecording != null) {
+				entries.add("Meetecho recording|||" + sessionRecording);
+			}
+			if (!entries.isEmpty()) {
+				StringBuilder joined = new StringBuilder();
+				for (int i = 0; i < entries.size(); i++) {
+					if (i > 0) {
+						joined.append("::");
+					}
+					joined.append(entries.get(i));
+				}
+				m.youtubeUrl = joined.toString();
+			}
+		}
 		return m;
+	}
+
+	private static String emptyToNull(String value) {
+		if (value == null) {
+			return null;
+		}
+		String trimmed = value.trim();
+		if (trimmed.isEmpty() || "null".equals(trimmed)) {
+			return null;
+		}
+		return trimmed;
 	}
 
 	// Handle parsing each line of the agenda.

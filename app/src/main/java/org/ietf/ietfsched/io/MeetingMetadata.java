@@ -105,4 +105,15 @@ public class MeetingMetadata {
         return new MeetingMetadata(number, name, city, country, timezone,
                                   startMillis, endMillis, agendaUrl, available);
     }
+
+    /**
+     * Copy with a timezone from agenda-data {@code meeting.timezone}.
+     */
+    public MeetingMetadata withTimezone(TimeZone timezone) {
+        if (timezone == null) {
+            return this;
+        }
+        return new MeetingMetadata(number, name, city, country, timezone,
+                                  startMillis, endMillis, agendaUrl, agendaAvailable);
+    }
 }

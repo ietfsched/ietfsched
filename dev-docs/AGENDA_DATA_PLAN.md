@@ -1,66 +1,77 @@
 # Agenda-data: using the rest of the feed
 
-Status: **Planned**  
+Status: **Done for this pass**  
 Branch: `ys-55`  
 Feed: `https://datatracker.ietf.org/api/meeting/{n}/agenda-data`  
 Constraint: keep the existing sessions, blocks, and rooms schema, and keep session ids as the Datatracker session id.
 
-The import already reads session id, title, start, duration, room, `type`, `purpose`, BoF flag, status, agenda URL, group acronym, and area. Coffee carts stay on the schedule: agenda-data marks them as `other`, so the old title filter is no longer needed. This plan covers the fields that are still unused. Slot names come first.
+The import already reads session id, title, start, duration, room, `type`, `purpose`, BoF flag, status, agenda URL, group acronym, and area. Coffee carts stay on the schedule: agenda-data marks them as `other`, so the old title filter is no longer needed. This document records the remaining agenda-data fields, what landed, and what is still later work.
+
+Checked on the Pixel against IETF 127. With IETF 128 still unpublished, a sync falls back to IETF 127.
 
 ## 1. Slot names
 
 `slotName` is the official label for the timeslot. On IETF 127 every regular session is `Session I`, `Session II`, `Session III`, or `Session IV`. Breaks and other events use the event name, for example `Lunch`, `Beverage Break`, and `Coffee`.
 
-The schedule grid currently ignores `slotName`. For a regular block it counts parallel sessions, sorts the start times of each day, and invents `Mon Session I`, `Mon Session II`, and so on. That guess can drift from the published agenda. IETF 127 has four WG slots on meeting days, so the grid has to show Session IV when the feed says Session IV.
-
-Plan:
+Done:
 
 - Store `slotName` on the in-memory `Meeting` while decoding agenda-data.
-- For a regular block, set the block title from `slotName`, with the same short day prefix the grid uses today (`Mon Session IV`).
-- Group a block by start and end time, as today. Do not group by `slotId`: on IETF 127 each room has its own `slotId`, even when the rooms share one `slotName` and one start time.
-- Keep the current numbering heuristic only for the legacy `agenda.json` path, which has no `slotName`.
+- For a regular block, set the block title from `slotName`, with the short day prefix (`Mon Session IV`).
+- Group a block by start and end time. Do not group by `slotId`: on IETF 127 each room has its own `slotId`, even when the rooms share one `slotName` and one start time.
+- Keep the numbering heuristic only for the legacy `agenda.json` path, which has no `slotName`. That fallback already has Roman numerals through X.
 - Leave non-regular block titles as the event name. Their `slotName` is that same name.
 
-Check on the Pixel against IETF 127: each WG day shows Session I through Session IV, and those labels match the Datatracker agenda.
+On the Pixel, IETF 127 WG days show Session I through Session IV.
 
 ## 2. Fields that fit existing columns
 
-These can be stored without a schema change. Agenda sessions currently leave most of these columns empty.
+These are stored without a schema change.
 
-| Feed field | Column | Why |
+| Feed field | Column | What the app does |
 | --- | --- | --- |
-| `note` | `sessions.session_abstract` | 25 IETF 127 items have a note. The session detail Content tab already reads this column. Agenda sessions currently write null. |
-| `location.name` | `rooms.room_floor` | Ballroom Level or Lobby Level. Rooms currently store a blank floor. Lunches have no room. |
-| `links.recordings[].url` | `sessions.session_youtube_url` | 150 of 172 regular sessions have a YouTube recording. The detail screen already has a YouTube link slot. |
+| `note` | `sessions.session_abstract` | 25 IETF 127 items have a note. Content shows it in italics on a distinct background. |
+| `location.name` | `rooms.room_floor` | Ballroom Level or Lobby Level. Side-meeting room inserts keep the agenda floor. |
+| `links.recordings[]` | `sessions.session_youtube_url` | All recording entries, stored as `title\|\|\|url` joined by `::`. Content shows them under **Meeting recordings**. A YouTube URL is labeled **YouTube video**. An older meeting can also publish an MP3 titled `Audio recording for …`. |
+| `links.sessionRecording` | same column | Meetecho session recording, labeled **Meetecho recording**. Useful on a tablet; the player is heavy on a phone. |
 | `slug` | `sessions.session_slug` | Stable per-session slug, for example `127-2026-11-16-mon-1700-art-dispatch`. |
-| `links.onsiteTool` | Join tab URL | The official onsite link is `...?session=35907`. The Join tab currently builds `...?group=httpbis` from the acronym parsed out of the title. |
+| `links.onsiteTool` | `sessions.session_moderator_url` | Official Join URL, for example `...?session=35907`. Join falls back to `...?group=` when the stored URL is missing. |
 
-`links.videoStream`, `links.audioStream`, and `links.sessionRecording` are the matching remote and recording URLs. Use `onsiteTool` for the in-person Join tab, and keep the others for a later links pass.
+`links.videoStream` and `links.audioStream` stay unused. Both are live session links. The MP3 stream is not kept as a recording after the session. After the meeting, the audio is in the YouTube video and the Meetecho recording. [#57](https://github.com/ietfsched/ietfsched/issues/57) is closed.
 
-## 3. Useful, but needs a UI decision
+Recordings accumulate during the meeting and are present for past sessions. Upcoming sessions often have none yet; a later sync fills them in.
 
-- `links.chat` and `links.chatArchive` are present on every item. There is no column for them today.
-- `floors` has venue maps, room names, functional names, and coordinates. A floor plan is a new screen.
-- `meeting.infoNote` and `meeting.timezone` arrive in the same response. Meeting metadata currently comes from a different API.
-- `categories` is the official area and group filter tree, including BoF markers.
+## 3. Meeting metadata and categories
 
-## 4. Slides and drafts
+Done:
+
+- Prefer `meeting.timezone` when the schedule is loaded. For IETF 127 that value is `America/Los_Angeles`. Meeting detection still reads the meeting-list API before the schedule loads.
+- Use `categories` for area, group, and BoF classification. On IETF 127 the BoF keywords match session `isBoF`: `audit`, `evp`, `mole`, `mtahooks`, `squad`.
+
+## 4. Later
+
+- `floors` has venue maps, room names, functional names, and coordinates. A floor plan is a future screen. Room floors from `location.name` are already stored.
+- `links.chat` and `links.chatArchive` stay unused. People use Meetecho chat.
+- `meeting.infoNote` and `meeting.warningNote`, until there is a concrete place to show them. The home strip is a single status line, and the app has no screen for meeting HTML notes.
+- `links.videoStream` and `links.audioStream`, if a live remote or audio-only Join path is wanted later.
+
+## 5. Slides and drafts
 
 Slide URLs and Internet-Draft materials are not in agenda-data. They were in `agenda.json`. Keep `session_res_uri` as `/api/v1/meeting/session/{id}/`.
 
 When the Content tab opens, load that session detail:
 
-- Store slide documents as `title|||url`, using the document title and the Datatracker presentation order.
+- Store slide documents as `title\|\|\|url`, using the document title and the Datatracker presentation order.
 - Store draft documents whose names start with `draft-`.
 - Show only what Datatracker attached to that session. A session page can have an empty Internet-Drafts section even when the agenda text names drafts.
 
 Items with `status` of `canceled`, `resched`, or `deleted` stay omitted. On IETF 127 those are the rows with no agenda URL. The scheduled replacement slot is a separate item and does have an agenda URL.
 
-## 5. Order of work
+## 6. Order of work
 
-1. Slot names on the schedule grid.
-2. Session note, floor, YouTube recording, and slug, using the columns that already exist.
-3. Join tab URL from `links.onsiteTool`.
-4. Chat links, floor plans, and meeting notes, only after the grid and session detail use the fields above.
-
-Test each step on the Pixel. With IETF 128 still unpublished, a sync falls back to IETF 127.
+1. Slot names on the schedule grid, including a variable number of slots up to 10. **Done.**
+2. Session note, shown in italics on a distinct background; floor; recordings for past sessions; and slug, using the columns that already exist. **Done.**
+3. Join tab URL from `links.onsiteTool`. **Done.**
+4. Meeting timezone from `meeting.timezone`. **Done.**
+5. Area, group, and BoF classification from `categories`. **Done.**
+6. Meetecho session recording under Meeting recordings. **Done.** [#57](https://github.com/ietfsched/ietfsched/issues/57) closed.
+7. Floor plans, meeting notes, chat links, and the live `videoStream` / `audioStream` links later.

@@ -104,7 +104,8 @@ public class LocalExecutor {
 			ArrayList<ContentProviderOperation> batch = transform(meetings, versionBuild);
 			if (sideMeetingsData != null) {
 				batch.addAll(SideMeetingImporter.buildOperations(
-						sideMeetingsData, meetingNumber, versionBuild, mResolver));
+						sideMeetingsData, meetingNumber, versionBuild, mResolver,
+						roomFloorsFromMeetings(meetings)));
 			}
 			mResolver.applyBatch(mAuthority, batch);
 			ArrayList<ContentProviderOperation> batchClean = purge(versionBuild);
@@ -155,6 +156,27 @@ public class LocalExecutor {
 			}
 		}
 		return batch;
+	}
+
+	/**
+	 * Floors written by the agenda import. Side-meeting room inserts run in the
+	 * same batch and must reuse these values, otherwise {@code ON CONFLICT REPLACE}
+	 * would blank {@code rooms.room_floor}.
+	 */
+	private static HashMap<String, String> roomFloorsFromMeetings(ArrayList<Meeting> meetings) {
+		HashMap<String, String> floors = new HashMap<>();
+		if (meetings == null) {
+			return floors;
+		}
+		for (Meeting m : meetings) {
+			if (m == null || m.location == null || m.location.isEmpty()) {
+				continue;
+			}
+			if (m.floor != null && !m.floor.isEmpty()) {
+				floors.put(Rooms.generateRoomId(m.location), m.floor);
+			}
+		}
+		return floors;
 	}
 
 	private static boolean isRegistration(Meeting m) {
@@ -230,8 +252,8 @@ public class LocalExecutor {
 
 		if (m.slotType != null && !m.slotType.isEmpty()) {
 			blockType = classifyAgendaDataBlock(m, titleLower);
-			if (ParserUtils.BLOCK_TYPE_SESSION.equals(blockType) && isInSessionTimesMap(startTime)) {
-				title = generateBlockTitle(startTime);
+			if (ParserUtils.BLOCK_TYPE_SESSION.equals(blockType)) {
+				title = agendaDataSessionBlockTitle(m, startTime);
 			}
 		}
 		// Based on rough parsing of the agenda elements assign block TYPE.
@@ -424,20 +446,36 @@ public class LocalExecutor {
 	}
 	
 	/**
+	 * Regular agenda-data blocks take the published {@code slotName}, with the
+	 * short day prefix the grid already uses. A day may have a variable number
+	 * of slots; the feed label is used as-is, including numerals through X.
+	 */
+	private String agendaDataSessionBlockTitle(Meeting m, long startTimeMillis) {
+		if (m.slotName != null && !m.slotName.isEmpty()) {
+			return dayPrefix(startTimeMillis) + " " + m.slotName;
+		}
+		if (isInSessionTimesMap(startTimeMillis)) {
+			return generateBlockTitle(startTimeMillis);
+		}
+		return m.title;
+	}
+
+	private String dayPrefix(long startTimeMillis) {
+		java.util.Calendar cal = java.util.Calendar.getInstance(UIUtils.getConferenceTimeZone());
+		cal.setTimeInMillis(startTimeMillis);
+		String[] dayNames = {"", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+		return dayNames[cal.get(java.util.Calendar.DAY_OF_WEEK)];
+	}
+
+	/**
 	 * Generate a descriptive block title matching IETF web agenda format.
 	 * Examples: "Monday Session I", "Tuesday Session II", "Wednesday Session III"
 	 * 
 	 * Session numbers are assigned chronologically within each day.
+	 * Used for the legacy agenda.json path, which has no slotName.
 	 */
 	private String generateBlockTitle(long startTimeMillis) {
-		// Use Calendar with conference timezone to get the correct day name
-		java.util.Calendar cal = java.util.Calendar.getInstance(UIUtils.getConferenceTimeZone());
-		cal.setTimeInMillis(startTimeMillis);
-		
-		// Get day name directly from Calendar (already in correct timezone)
-		String[] dayNames = {"", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-		int dayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK);
-		String dayName = dayNames[dayOfWeek];
+		String dayName = dayPrefix(startTimeMillis);
 		
 		// Get session number based on chronological order within the day
 		ArrayList<Long> times = mDaySessionTimes.get(getDayKey(startTimeMillis));
@@ -487,8 +525,11 @@ public class LocalExecutor {
 		
 			builder.withValue(Sessions.SESSION_ID, sessionId);
 			builder.withValue(Sessions.SESSION_TITLE, title);
-			builder.withValue(Sessions.SESSION_ABSTRACT, null);
+			builder.withValue(Sessions.SESSION_ABSTRACT, m.note);
+			builder.withValue(Sessions.SESSION_SLUG, m.slug);
 			builder.withValue(Sessions.SESSION_URL, m.hrefDetail);
+			builder.withValue(Sessions.SESSION_MODERATOR_URL, m.onsiteUrl);
+			builder.withValue(Sessions.SESSION_YOUTUBE_URL, m.youtubeUrl);
 			builder.withValue(Sessions.SESSION_REQUIREMENTS, null);
 			builder.withValue(Sessions.SESSION_KEYWORDS, null);
 			builder.withValue(Sessions.BLOCK_ID, blockId);
@@ -532,7 +573,7 @@ public class LocalExecutor {
 	
 		builder.withValue(Rooms.ROOM_ID, Rooms.generateRoomId(m.location));
 		builder.withValue(Rooms.ROOM_NAME, m.location);
-		builder.withValue(Rooms.ROOM_FLOOR, " ");
+		builder.withValue(Rooms.ROOM_FLOOR, m.floor != null && !m.floor.isEmpty() ? m.floor : " ");
 		
 		return builder.build();
 	}
@@ -601,10 +642,16 @@ public class LocalExecutor {
 			if (jsAgendaArray == null) {
 				return meetings;
 			}
+			AgendaCategories categories = agendaData
+					? AgendaCategories.parse(jsAgenda.optJSONArray("categories"))
+					: null;
 			for (int i = 0; i < jsAgendaArray.length(); i++) {
 				JSONObject mJSON = jsAgendaArray.getJSONObject(i);
 				try {
 					Meeting m = agendaData ? Meeting.fromAgendaData(mJSON) : new Meeting(mJSON);
+					if (categories != null) {
+						categories.apply(m);
+					}
 					meetings.add(m);
 				} catch (UnScheduledMeetingException e) {
 					// Skip unscheduled meetings
