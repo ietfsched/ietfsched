@@ -1,0 +1,11 @@
+---
+description: Never open a PR before device/manual testing of the change
+alwaysApply: true
+---
+
+# Test before opening a PR
+
+- Do **not** create or open a GitHub pull request until the change has been tested (on-device for Android UI/sync behavior; otherwise an appropriate automated or manual check).
+- Prefer: implement → install/run on device when available → verify → **then** commit/push/PR.
+- If the device is disconnected, stop and ask the user to reconnect; do not poll forever and do not open an untested PR as a substitute.
+- After testing, note what was verified when opening the PR.
