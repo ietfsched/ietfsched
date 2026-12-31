@@ -293,7 +293,7 @@ public class SessionDetailFragment extends Fragment implements
                     return;
                 }
 
-                // Fetch drafts on-demand when Content tab is opened
+                // Fetch slides and drafts on-demand when Content tab is opened
                 if (TAG_CONTENT.equals(tabId) && mDraftFetcher != null && mSessionId != null) {
                     mDraftFetcher.fetchDraftsOnDemand();
                 }
@@ -576,6 +576,10 @@ public class SessionDetailFragment extends Fragment implements
 
             updateAgendaTab(cursor);
             updateContentTab(cursor);
+            if (mTabHost != null && TAG_CONTENT.equals(mTabHost.getCurrentTabTag())
+                    && mDraftFetcher != null && mSessionId != null) {
+                mDraftFetcher.fetchDraftsOnDemand();
+            }
             // Ensure shared GeckoView exists before updating Notes and Join tabs
             if (mSharedGeckoView == null) {
                 createSharedGeckoView();
