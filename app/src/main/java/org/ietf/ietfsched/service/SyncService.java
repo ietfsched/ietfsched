@@ -65,7 +65,7 @@ public class SyncService extends IntentService {
 
     private static final String noteWellURL = "https://www.ietf.org/media/documents/note-well.md";
 	private static final int VERSION_NONE = 0;
-    private static final int VERSION_CURRENT = 48;
+    private static final int VERSION_CURRENT = 49;
 
     private LocalExecutor mLocalExecutor;
     private RemoteExecutor mRemoteExecutor;
@@ -162,6 +162,7 @@ public class SyncService extends IntentService {
 			// Attempt to Collect the JSON content from the source.
 			JSONObject agenda = mRemoteExecutor.executeJSONGet(aUrl);
 			Log.d(TAG, String.format("remote sync started for URL: %s", aUrl));
+			meeting = applyAgendaTimezone(context, meeting, agenda);
 
 			// Soft-fetch side meetings (short timeout); never fail the agenda sync on this.
 			JSONObject sideMeetings = null;
@@ -196,6 +197,41 @@ public class SyncService extends IntentService {
 		}
     }
 
+
+	/**
+	 * Prefer {@code meeting.timezone} from agenda-data when the schedule loads.
+	 * Meeting detection still uses the meeting-list API before this point.
+	 */
+	private MeetingMetadata applyAgendaTimezone(Context context, MeetingMetadata meeting,
+			JSONObject agenda) {
+		if (agenda == null) {
+			return meeting;
+		}
+		JSONObject meetingJson = agenda.optJSONObject("meeting");
+		if (meetingJson == null) {
+			return meeting;
+		}
+		String timezoneId = meetingJson.optString("timezone", "");
+		if (timezoneId.isEmpty() || "null".equals(timezoneId)) {
+			return meeting;
+		}
+		TimeZone timezone = TimeZone.getTimeZone(timezoneId);
+		if ("GMT".equals(timezone.getID())
+				&& !"GMT".equalsIgnoreCase(timezoneId)
+				&& !"UTC".equalsIgnoreCase(timezoneId)) {
+			Log.w(TAG, "Ignoring unknown agenda-data timezone " + timezoneId);
+			return meeting;
+		}
+		if (meeting.timezone == null || !timezoneId.equals(meeting.timezone.getID())) {
+			Log.i(TAG, "Using agenda-data timezone " + timezoneId
+					+ " instead of " + (meeting.timezone != null ? meeting.timezone.getID() : "null"));
+		}
+		MeetingMetadata updated = meeting.withTimezone(timezone);
+		MeetingPreferences.saveCurrentMeeting(context, updated);
+		UIUtils.setConferenceTimeZone(updated.timezone);
+		ParserUtils.updateTimezone();
+		return updated;
+	}
 
     private interface Prefs {
         String LAST_ETAG = "local_etag";

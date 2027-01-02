@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Imports side-meeting bookings from the official public schedule API
@@ -104,6 +105,12 @@ public class SideMeetingImporter {
     public static ArrayList<ContentProviderOperation> buildOperations(
             JSONObject sideData, int expectedMeetingNumber, long versionBuild,
             ContentResolver resolver) {
+        return buildOperations(sideData, expectedMeetingNumber, versionBuild, resolver, null);
+    }
+
+    public static ArrayList<ContentProviderOperation> buildOperations(
+            JSONObject sideData, int expectedMeetingNumber, long versionBuild,
+            ContentResolver resolver, Map<String, String> agendaRoomFloors) {
         ArrayList<ContentProviderOperation> batch = Lists.newArrayList();
         if (sideData == null || sideData.length() == 0) {
             return batch;
@@ -141,7 +148,8 @@ public class SideMeetingImporter {
             for (int i = 0; i < bookings.length(); i++) {
                 JSONObject booking = bookings.optJSONObject(i);
                 if (booking == null) continue;
-                ContentProviderOperation[] ops = buildBookingOps(booking, roomSubColumn, versionBuild, resolver);
+                ContentProviderOperation[] ops = buildBookingOps(
+                        booking, roomSubColumn, versionBuild, resolver, agendaRoomFloors);
                 if (ops != null) {
                     Collections.addAll(batch, ops);
                 }
@@ -189,7 +197,8 @@ public class SideMeetingImporter {
 
     private static ContentProviderOperation[] buildBookingOps(
             JSONObject booking, HashMap<String, Integer> roomSubColumn,
-            long versionBuild, ContentResolver resolver) {
+            long versionBuild, ContentResolver resolver,
+            Map<String, String> agendaRoomFloors) {
         try {
             // Public API uses UUID strings; legacy feed used numeric ids.
             String bookingId = booking.optString("id", "").trim();
@@ -246,10 +255,17 @@ public class SideMeetingImporter {
             ArrayList<ContentProviderOperation> ops = new ArrayList<>();
 
             if (roomId != null) {
+                String floor = " ";
+                if (agendaRoomFloors != null) {
+                    String knownFloor = agendaRoomFloors.get(roomId);
+                    if (knownFloor != null && !knownFloor.trim().isEmpty()) {
+                        floor = knownFloor;
+                    }
+                }
                 ops.add(ContentProviderOperation.newInsert(Rooms.CONTENT_URI)
                         .withValue(Rooms.ROOM_ID, roomId)
                         .withValue(Rooms.ROOM_NAME, roomName)
-                        .withValue(Rooms.ROOM_FLOOR, " ")
+                        .withValue(Rooms.ROOM_FLOOR, floor)
                         .build());
             }
 

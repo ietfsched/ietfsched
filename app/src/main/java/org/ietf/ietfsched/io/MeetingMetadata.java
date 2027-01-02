@@ -78,7 +78,7 @@ public class MeetingMetadata {
         }
         
         String name = "IETF " + number;
-        String agendaUrl = "https://datatracker.ietf.org/meeting/" + number + "/agenda.json";
+        String agendaUrl = "https://datatracker.ietf.org/api/meeting/" + number + "/agenda-data";
         
         return new MeetingMetadata(number, name, city, country, tz, 
                                    startMillis, endMillis, agendaUrl, false);
@@ -104,5 +104,16 @@ public class MeetingMetadata {
     public MeetingMetadata withAgendaAvailability(boolean available) {
         return new MeetingMetadata(number, name, city, country, timezone,
                                   startMillis, endMillis, agendaUrl, available);
+    }
+
+    /**
+     * Copy with a timezone from agenda-data {@code meeting.timezone}.
+     */
+    public MeetingMetadata withTimezone(TimeZone timezone) {
+        if (timezone == null) {
+            return this;
+        }
+        return new MeetingMetadata(number, name, city, country, timezone,
+                                  startMillis, endMillis, agendaUrl, agendaAvailable);
     }
 }

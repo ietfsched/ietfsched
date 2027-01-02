@@ -104,7 +104,8 @@ public class LocalExecutor {
 			ArrayList<ContentProviderOperation> batch = transform(meetings, versionBuild);
 			if (sideMeetingsData != null) {
 				batch.addAll(SideMeetingImporter.buildOperations(
-						sideMeetingsData, meetingNumber, versionBuild, mResolver));
+						sideMeetingsData, meetingNumber, versionBuild, mResolver,
+						roomFloorsFromMeetings(meetings)));
 			}
 			mResolver.applyBatch(mAuthority, batch);
 			ArrayList<ContentProviderOperation> batchClean = purge(versionBuild);
@@ -127,13 +128,8 @@ public class LocalExecutor {
 		for (int i = 0; i < meetings.size(); i++) {
 			Meeting m = meetings.get(i);
 			// Registration is low-value clutter; omit entirely.
-			if (isRegistration(m)) {
-				continue;
-			}
-			// agenda.json has no session type/purpose, so all-day amenities such as
-			// "IETF Coffee Cart Hours" look like regular sessions and paint over the
-			// red column. Drop them until #55 (agenda-data API).
-			if (isCoffeeCart(m)) {
+			// agenda-data "reg"/"lead" are the same kind of clutter.
+			if (isRegistration(m) || isOmittedFromSchedule(m)) {
 				continue;
 			}
 			ContentProviderOperation cp = createBlock(m, versionBuild); 
@@ -162,14 +158,72 @@ public class LocalExecutor {
 		return batch;
 	}
 
+	/**
+	 * Floors written by the agenda import. Side-meeting room inserts run in the
+	 * same batch and must reuse these values, otherwise {@code ON CONFLICT REPLACE}
+	 * would blank {@code rooms.room_floor}.
+	 */
+	private static HashMap<String, String> roomFloorsFromMeetings(ArrayList<Meeting> meetings) {
+		HashMap<String, String> floors = new HashMap<>();
+		if (meetings == null) {
+			return floors;
+		}
+		for (Meeting m : meetings) {
+			if (m == null || m.location == null || m.location.isEmpty()) {
+				continue;
+			}
+			if (m.floor != null && !m.floor.isEmpty()) {
+				floors.put(Rooms.generateRoomId(m.location), m.floor);
+			}
+		}
+		return floors;
+	}
+
 	private static boolean isRegistration(Meeting m) {
 		String titleLower = m.title.toLowerCase(Locale.ROOT);
 		return m.typeSession.contains("Registration") || titleLower.contains("registration");
 	}
 
-	/** Temporary title exception; agenda.json does not expose type=other / purpose=social. */
-	private static boolean isCoffeeCart(Meeting m) {
-		return m.title.toLowerCase(Locale.ROOT).contains("coffee cart");
+	/**
+	 * Items that should not become schedule rows. Session ids are unchanged for
+	 * everything we do keep; these are simply not inserted.
+	 */
+	private static boolean isOmittedFromSchedule(Meeting m) {
+		if (m.slotType == null || m.slotType.isEmpty()) {
+			return false;
+		}
+		return "reg".equals(m.slotType) || "lead".equals(m.slotType);
+	}
+
+	/**
+	 * Map agenda-data type/purpose onto the existing block-type columns.
+	 * Does not add columns. Regular sessions stay red; breaks and socials stay blue;
+	 * office hours, tutorials, and open meetings stay yellow.
+	 */
+	private String classifyAgendaDataBlock(Meeting m, String titleLower) {
+		String type = m.slotType;
+		String purpose = m.purpose == null ? "" : m.purpose;
+		if ("break".equals(type) || "plenary".equals(type)) {
+			return ParserUtils.BLOCK_TYPE_FOOD;
+		}
+		if ("other".equals(type)) {
+			if ("coding".equals(purpose)) {
+				if (titleLower.contains("hackathon")
+						&& !titleLower.contains("results")
+						&& !titleLower.contains("presentations")) {
+					return ParserUtils.BLOCK_TYPE_HACKATHON;
+				}
+				if (containsAny(titleLower, "happy hour", "reception", "social")) {
+					return ParserUtils.BLOCK_TYPE_FOOD;
+				}
+				return ParserUtils.BLOCK_TYPE_NOC_HELPDESK;
+			}
+			if ("social".equals(purpose)) {
+				return ParserUtils.BLOCK_TYPE_FOOD;
+			}
+			return ParserUtils.BLOCK_TYPE_NOC_HELPDESK;
+		}
+		return ParserUtils.BLOCK_TYPE_SESSION;
 	}
 	
 	private ContentProviderOperation createBlock(Meeting m, long versionBuild) throws Exception {
@@ -196,11 +250,16 @@ public class LocalExecutor {
 		sessionType = m.typeSession.toLowerCase(Locale.ROOT);
 		String titleLower = m.title.toLowerCase(Locale.ROOT);
 
+		if (m.slotType != null && !m.slotType.isEmpty()) {
+			blockType = classifyAgendaDataBlock(m, titleLower);
+			if (ParserUtils.BLOCK_TYPE_SESSION.equals(blockType)) {
+				title = agendaDataSessionBlockTitle(m, startTime);
+			}
+		}
 		// Based on rough parsing of the agenda elements assign block TYPE.
 		// Check specific types FIRST before the generic "session" check
-		
-		// Check title-based patterns first (these are most specific)
-		if (titleLower.contains("break")) {
+		// Legacy agenda.json path (no slot type).
+		else if (titleLower.contains("break")) {
 			blockType = ParserUtils.BLOCK_TYPE_FOOD;
 			title = m.title;
 		}
@@ -316,13 +375,17 @@ public class LocalExecutor {
 		final int MIN_PARALLEL_MEETINGS = 2;
 		
 		for (Meeting m : meetings) {
-			if (!m.typeSession.toLowerCase(Locale.ROOT).contains("session")) {
+			if (m.slotType != null && !m.slotType.isEmpty()) {
+				if (!"regular".equals(m.slotType)) {
+					continue;
+				}
+			} else if (!m.typeSession.toLowerCase(Locale.ROOT).contains("session")) {
 				continue;
 			}
 			
 			String titleLower = m.title.toLowerCase(Locale.ROOT);
 			// Skip special events - they shouldn't be numbered as sessions
-			if (containsAny(titleLower, "break", "breakfast", "registration", "coffee cart",
+			if (containsAny(titleLower, "break", "breakfast", "registration",
 					"office hours", "plenary", "hackathon", "reception", "social", "education",
 					"outreach", "tutorial", "newcomer", "noc", "helpdesk", "help desk",
 					"host speaker", "systers")) {
@@ -383,20 +446,36 @@ public class LocalExecutor {
 	}
 	
 	/**
+	 * Regular agenda-data blocks take the published {@code slotName}, with the
+	 * short day prefix the grid already uses. A day may have a variable number
+	 * of slots; the feed label is used as-is, including numerals through X.
+	 */
+	private String agendaDataSessionBlockTitle(Meeting m, long startTimeMillis) {
+		if (m.slotName != null && !m.slotName.isEmpty()) {
+			return dayPrefix(startTimeMillis) + " " + m.slotName;
+		}
+		if (isInSessionTimesMap(startTimeMillis)) {
+			return generateBlockTitle(startTimeMillis);
+		}
+		return m.title;
+	}
+
+	private String dayPrefix(long startTimeMillis) {
+		java.util.Calendar cal = java.util.Calendar.getInstance(UIUtils.getConferenceTimeZone());
+		cal.setTimeInMillis(startTimeMillis);
+		String[] dayNames = {"", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+		return dayNames[cal.get(java.util.Calendar.DAY_OF_WEEK)];
+	}
+
+	/**
 	 * Generate a descriptive block title matching IETF web agenda format.
 	 * Examples: "Monday Session I", "Tuesday Session II", "Wednesday Session III"
 	 * 
 	 * Session numbers are assigned chronologically within each day.
+	 * Used for the legacy agenda.json path, which has no slotName.
 	 */
 	private String generateBlockTitle(long startTimeMillis) {
-		// Use Calendar with conference timezone to get the correct day name
-		java.util.Calendar cal = java.util.Calendar.getInstance(UIUtils.getConferenceTimeZone());
-		cal.setTimeInMillis(startTimeMillis);
-		
-		// Get day name directly from Calendar (already in correct timezone)
-		String[] dayNames = {"", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-		int dayOfWeek = cal.get(java.util.Calendar.DAY_OF_WEEK);
-		String dayName = dayNames[dayOfWeek];
+		String dayName = dayPrefix(startTimeMillis);
 		
 		// Get session number based on chronological order within the day
 		ArrayList<Long> times = mDaySessionTimes.get(getDayKey(startTimeMillis));
@@ -446,8 +525,11 @@ public class LocalExecutor {
 		
 			builder.withValue(Sessions.SESSION_ID, sessionId);
 			builder.withValue(Sessions.SESSION_TITLE, title);
-			builder.withValue(Sessions.SESSION_ABSTRACT, null);
+			builder.withValue(Sessions.SESSION_ABSTRACT, m.note);
+			builder.withValue(Sessions.SESSION_SLUG, m.slug);
 			builder.withValue(Sessions.SESSION_URL, m.hrefDetail);
+			builder.withValue(Sessions.SESSION_MODERATOR_URL, m.onsiteUrl);
+			builder.withValue(Sessions.SESSION_YOUTUBE_URL, m.youtubeUrl);
 			builder.withValue(Sessions.SESSION_REQUIREMENTS, null);
 			builder.withValue(Sessions.SESSION_KEYWORDS, null);
 			builder.withValue(Sessions.BLOCK_ID, blockId);
@@ -491,7 +573,7 @@ public class LocalExecutor {
 	
 		builder.withValue(Rooms.ROOM_ID, Rooms.generateRoomId(m.location));
 		builder.withValue(Rooms.ROOM_NAME, m.location);
-		builder.withValue(Rooms.ROOM_FLOOR, " ");
+		builder.withValue(Rooms.ROOM_FLOOR, m.floor != null && !m.floor.isEmpty() ? m.floor : " ");
 		
 		return builder.build();
 	}
@@ -545,25 +627,40 @@ public class LocalExecutor {
 
 
 	// decode, decodes the JSON content from the origin (datatracker).
+	// agenda-data uses a "schedule" array; legacy agenda.json is { "<number>": [ ... ] }.
 	private ArrayList<Meeting> decode(final JSONObject jsAgenda) throws IOException {
 		final ArrayList<Meeting> meetings = new ArrayList<>();
-		if (jsAgenda != null) {
-			try {
-			JSONArray jsAgendaArray = jsAgenda.optJSONArray(jsAgenda.keys().next());
-				for (int i = 0; i < jsAgendaArray.length(); i++) {
-					JSONObject mJSON = jsAgendaArray.getJSONObject(i);
-					try {
-						Meeting m = new Meeting(mJSON);
-						meetings.add(m);
-					} catch (UnScheduledMeetingException e) {
-						// Skip unscheduled meetings
-					} catch (Exception e) {
-						e.printStackTrace();
-					}
-				}
-			} catch (final JSONException e) {
-				return null;
+		if (jsAgenda == null) {
+			return meetings;
+		}
+		try {
+			JSONArray jsAgendaArray = jsAgenda.optJSONArray("schedule");
+			boolean agendaData = jsAgendaArray != null;
+			if (!agendaData) {
+				jsAgendaArray = jsAgenda.optJSONArray(jsAgenda.keys().next());
 			}
+			if (jsAgendaArray == null) {
+				return meetings;
+			}
+			AgendaCategories categories = agendaData
+					? AgendaCategories.parse(jsAgenda.optJSONArray("categories"))
+					: null;
+			for (int i = 0; i < jsAgendaArray.length(); i++) {
+				JSONObject mJSON = jsAgendaArray.getJSONObject(i);
+				try {
+					Meeting m = agendaData ? Meeting.fromAgendaData(mJSON) : new Meeting(mJSON);
+					if (categories != null) {
+						categories.apply(m);
+					}
+					meetings.add(m);
+				} catch (UnScheduledMeetingException e) {
+					// Skip unscheduled meetings
+				} catch (Exception e) {
+					e.printStackTrace();
+				}
+			}
+		} catch (final JSONException e) {
+			return null;
 		}
 		return meetings;
 	}
